@@ -219,7 +219,10 @@ async function runRealJob(
         );
       }
 
-      const formatIdRaw = option.id.replace(/^yt-fmt-/, "").replace(/-audio$/, "");
+      const isMp3 = option.id.endsWith("-mp3");
+      const formatIdRaw = option.id
+        .replace(/^yt-fmt-/, "")
+        .replace(/-(?:audio|mp3)$/, "");
       if (!/^[a-zA-Z0-9_-]{1,24}$/.test(formatIdRaw)) {
         throw new MediaflowError("INVALID_FORMAT", "Invalid format identifier.", {
           status: 400,
@@ -229,12 +232,15 @@ async function runRealJob(
       updateJob(jobId, {
         status: "processing",
         progress: 40,
-        stageLabel: "Exporting authorized media stream",
+        stageLabel:
+          option.kind === "audio"
+            ? `Extracting ${isMp3 ? "MP3" : "M4A"} audio stream`
+            : "Exporting authorized media stream",
       });
 
       const dir = await ensureTempDir();
       const id = crypto.randomBytes(10).toString("hex");
-      const outExt = option.kind === "audio" ? "m4a" : "mp4";
+      const outExt = option.kind === "audio" ? (isMp3 ? "mp3" : "m4a") : "mp4";
       const outTemplate = path.join(dir, `${id}.%(ext)s`);
       const selector =
         option.kind === "video" && !option.hasAudio
@@ -242,38 +248,74 @@ async function runRealJob(
           : formatIdRaw;
 
       const maxBytesMb = Math.max(10, Math.round(serverConfig.maxDownloadBytes / (1024 * 1024)));
-      await execFileAsync(
-        "yt-dlp",
-        [
-          "--no-playlist",
-          "--no-warnings",
-          "--max-filesize",
-          `${maxBytesMb}M`,
-          "-f",
-          selector,
-          "--merge-output-format",
-          outExt,
-          "-o",
-          outTemplate,
-          inspected.normalizedUrl,
-        ],
-        { timeout: 120_000, maxBuffer: 4 * 1024 * 1024 }
-      );
+      const ytdlpArgs = [
+        "--no-playlist",
+        "--no-warnings",
+        "--max-filesize",
+        `${maxBytesMb}M`,
+        "-f",
+        selector,
+        ...(option.kind === "audio"
+          ? ["-x", "--audio-format", outExt, ...(isMp3 ? ["--audio-quality", "192K"] : [])]
+          : ["--merge-output-format", outExt]),
+        "-o",
+        outTemplate,
+        inspected.normalizedUrl,
+      ];
+
+      try {
+        await execFileAsync("yt-dlp", ytdlpArgs, {
+          timeout: 120_000,
+          maxBuffer: 4 * 1024 * 1024,
+        });
+      } catch (ytErr) {
+        const stderr =
+          typeof ytErr === "object" && ytErr !== null && "stderr" in ytErr
+            ? String((ytErr as { stderr?: unknown }).stderr ?? "")
+            : "";
+        const lower = stderr.toLowerCase();
+        if (lower.includes("sign in to confirm") || lower.includes("not a bot")) {
+          throw new MediaflowError(
+            "YOUTUBE_BOT_CHECK",
+            "YouTube blocked this server's IP address with a bot check. Try from a residential IP or YouTube Studio.",
+            { status: 403 }
+          );
+        }
+        if (lower.includes("larger than max-filesize")) {
+          throw new MediaflowError(
+            "FILE_TOO_LARGE",
+            `This media exceeds the server limit of ${maxBytesMb} MB. Choose a lower resolution.`,
+            { status: 413 }
+          );
+        }
+        throw ytErr;
+      }
 
       const files = await fs.readdir(dir);
       const created = files.find((f) => f.startsWith(`${id}.`));
       if (!created) {
         throw new MediaflowError(
           "EXPORT_FAILED",
-          "The media stream could not be saved to temporary storage.",
+          "The media stream could not be saved (it may exceed the server file-size limit or be restricted).",
           { status: 500 }
         );
       }
 
       const finalPath = path.join(dir, created);
       const stat = await fs.stat(finalPath);
-      const actualExt = path.extname(created).replace(/^\./, "") || outExt;
+      const actualExt = path.extname(created).replace(/^\./, "").toLowerCase() || outExt;
       const safeName = sanitizeFilename(`${baseTitle}-${option.qualityLabel}`, actualExt);
+
+      const mimeType =
+        actualExt === "mp3"
+          ? "audio/mpeg"
+          : actualExt === "m4a"
+          ? "audio/mp4"
+          : actualExt === "webm"
+          ? option.kind === "audio"
+            ? "audio/webm"
+            : "video/webm"
+          : "video/mp4";
 
       updateJob(jobId, {
         status: "ready",
@@ -281,14 +323,7 @@ async function runRealJob(
         stageLabel: "Ready",
         filePath: finalPath,
         fileName: safeName,
-        mimeType:
-          actualExt === "webm"
-            ? option.kind === "audio"
-              ? "audio/webm"
-              : "video/webm"
-            : actualExt === "m4a"
-            ? "audio/mp4"
-            : "video/mp4",
+        mimeType,
         sizeBytes: stat.size,
         downloadUrl: `/api/media/file/${jobId}`,
         expiresAt: Date.now() + serverConfig.tempTtlMs,

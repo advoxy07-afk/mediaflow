@@ -17,8 +17,8 @@ ENV NEXT_TELEMETRY_DISABLED=1
 ENV PORT=3000
 ENV HOSTNAME=0.0.0.0
 
-# Install ffmpeg/ffprobe for media utilities, plus yt-dlp (disabled by default unless
-# MEDIAFLOW_ENABLE_YTDLP=true is explicitly set for user-owned/authorized media).
+# Install ffmpeg/ffprobe for media utilities & merging, plus yt-dlp (disabled by default
+# unless MEDIAFLOW_ENABLE_YTDLP=true is explicitly set for user-owned/authorized media).
 RUN apt-get update -qq \
   && apt-get install -y --no-install-recommends ffmpeg ca-certificates python3 curl \
   && curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp \
@@ -37,7 +37,7 @@ COPY --from=builder --chown=nextjs:nodejs /app/next.config.ts ./next.config.ts
 USER nextjs
 EXPOSE 3000
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:3000/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
-CMD ["npm", "run", "start"]
+CMD ["sh", "-c", "exec ./node_modules/.bin/next start -H 0.0.0.0 -p ${PORT:-3000}"]

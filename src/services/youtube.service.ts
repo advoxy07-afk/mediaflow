@@ -190,8 +190,9 @@ async function fetchDataApi(videoId: string): Promise<YouTubeDataApiResponse["it
 }
 
 async function inspectWithYtdlp(normalizedUrl: string): Promise<{
-  info: YtdlpInfo;
+  info?: YtdlpInfo;
   streamOptions: MediaOption[];
+  errorReason?: "bot_check" | "unavailable" | "failed";
 } | null> {
   if (!serverConfig.enableYtdlp) return null;
   const installed = await detectYtdlp();
@@ -202,7 +203,7 @@ async function inspectWithYtdlp(normalizedUrl: string): Promise<{
     const { stdout } = await execFileAsync(
       "yt-dlp",
       ["--dump-single-json", "--no-playlist", "--no-warnings", "--skip-download", normalizedUrl],
-      { timeout: 20_000, maxBuffer: 8 * 1024 * 1024 }
+      { timeout: 25_000, maxBuffer: 8 * 1024 * 1024 }
     );
     const info = JSON.parse(stdout) as YtdlpInfo;
     const streamOptions: MediaOption[] = [];
@@ -258,11 +259,11 @@ async function inspectWithYtdlp(normalizedUrl: string): Promise<{
     if (bestAudio?.format_id) {
       streamOptions.push({
         id: `yt-fmt-${bestAudio.format_id}-audio`,
-        label: "Audio Only",
+        label: "Audio Only (M4A)",
         qualityLabel: bestAudio.abr ? `${Math.round(bestAudio.abr)} kbps` : "Original Audio",
         kind: "audio",
-        format: (bestAudio.ext ?? "m4a").toUpperCase(),
-        mimeType: bestAudio.ext === "webm" ? "audio/webm" : "audio/mp4",
+        format: "M4A",
+        mimeType: "audio/mp4",
         bitrateKbps: bestAudio.abr ? Math.round(bestAudio.abr) : undefined,
         sizeBytes: bestAudio.filesize ?? bestAudio.filesize_approx,
         hasVideo: false,
@@ -271,11 +272,42 @@ async function inspectWithYtdlp(normalizedUrl: string): Promise<{
         requiresServerProcessing: true,
         note: "Original audio track (user-authorized export)",
       });
+      streamOptions.push({
+        id: `yt-fmt-${bestAudio.format_id}-mp3`,
+        label: "Audio Only (MP3)",
+        qualityLabel: "192 kbps MP3",
+        kind: "audio",
+        format: "MP3",
+        mimeType: "audio/mpeg",
+        bitrateKbps: 192,
+        hasVideo: false,
+        hasAudio: true,
+        available: true,
+        requiresServerProcessing: true,
+        note: "Converted to MP3 via FFmpeg",
+      });
     }
 
     return { info, streamOptions };
-  } catch {
-    return null;
+  } catch (err) {
+    const stderr =
+      typeof err === "object" && err !== null && "stderr" in err
+        ? String((err as { stderr?: unknown }).stderr ?? "")
+        : "";
+    const msg = err instanceof Error ? err.message : "";
+    const combined = `${stderr} ${msg}`.toLowerCase();
+    if (
+      combined.includes("sign in to confirm") ||
+      combined.includes("not a bot") ||
+      combined.includes("http error 429") ||
+      combined.includes("http error 403")
+    ) {
+      return { streamOptions: [], errorReason: "bot_check" };
+    }
+    if (combined.includes("private") || combined.includes("unavailable") || combined.includes("age")) {
+      return { streamOptions: [], errorReason: "unavailable" };
+    }
+    return { streamOptions: [], errorReason: "failed" };
   }
 }
 
@@ -322,20 +354,20 @@ export class YouTubeService implements PlatformAdapter {
 
     const title =
       apiItem?.snippet?.title ||
-      ytdlpResult?.info.title ||
+      ytdlpResult?.info?.title ||
       oembed?.title ||
       `YouTube Video (${videoId})`;
     const authorName =
-      apiItem?.snippet?.channelTitle || ytdlpResult?.info.uploader || oembed?.author_name;
+      apiItem?.snippet?.channelTitle || ytdlpResult?.info?.uploader || oembed?.author_name;
     const authorUrl =
       (apiItem?.snippet?.channelId
         ? `https://www.youtube.com/channel/${apiItem.snippet.channelId}`
         : undefined) ||
-      ytdlpResult?.info.uploader_url ||
+      ytdlpResult?.info?.uploader_url ||
       oembed?.author_url;
-    const description = apiItem?.snippet?.description || ytdlpResult?.info.description;
+    const description = apiItem?.snippet?.description || ytdlpResult?.info?.description;
     const durationSeconds =
-      parseIso8601Duration(apiItem?.contentDetails?.duration) ?? ytdlpResult?.info.duration;
+      parseIso8601Duration(apiItem?.contentDetails?.duration) ?? ytdlpResult?.info?.duration;
     const primaryThumb = verifiedThumbs[0]?.sourceUrl || oembed?.thumbnail_url;
     const maxThumb = verifiedThumbs[0];
 
@@ -411,11 +443,40 @@ export class YouTubeService implements PlatformAdapter {
         : undefined);
 
     const hasStreams = Boolean(ytdlpResult && ytdlpResult.streamOptions.length > 0);
-    const source: InspectedMedia["source"] = ytdlpResult
+    const source: InspectedMedia["source"] = hasStreams
       ? "yt_dlp"
       : apiItem
       ? "youtube_data_api"
       : "oembed";
+
+    const limitation = hasStreams
+      ? undefined
+      : ytdlpResult?.errorReason === "bot_check"
+      ? {
+          code: "YOUTUBE_BOT_CHECK",
+          title: "YouTube blocked this cloud server's IP address",
+          description:
+            "Stream extraction is enabled on this server, but YouTube returned a bot/sign-in challenge for this datacenter IP. Verified metadata and thumbnails remain available. For reliable exports of videos you own, run the Docker image locally or download from YouTube Studio.",
+          officialAlternativeLabel: "Open YouTube Studio",
+          officialAlternativeUrl: "https://studio.youtube.com",
+        }
+      : ytdlpResult?.errorReason === "unavailable"
+      ? {
+          code: "VIDEO_UNAVAILABLE",
+          title: "Video stream unavailable or restricted",
+          description:
+            "This video may be private, age-restricted, region-locked, or DRM-protected. MEDIAFLOW does not bypass those restrictions.",
+          officialAlternativeLabel: "Open YouTube Studio",
+          officialAlternativeUrl: "https://studio.youtube.com",
+        }
+      : {
+          code: "VIDEO_STREAM_RESTRICTED",
+          title: "Direct video & audio streams aren't active on this server",
+          description:
+            "To comply with YouTube's platform terms and avoid DRM or access-control bypasses, MEDIAFLOW does not scrape protected video streams by default. Verified metadata and every available thumbnail resolution are ready to download right now. If you own this video, you can download your original file from YouTube Studio or convert any local file in Utilities.",
+          officialAlternativeLabel: "Open YouTube Studio",
+          officialAlternativeUrl: "https://studio.youtube.com",
+        };
 
     return {
       platform: "youtube",
@@ -450,16 +511,7 @@ export class YouTubeService implements PlatformAdapter {
           ]
         : [],
       options,
-      limitation: hasStreams
-        ? undefined
-        : {
-            code: "VIDEO_STREAM_RESTRICTED",
-            title: "Direct video & audio streams aren't active on this server",
-            description:
-              "To comply with YouTube's platform terms and avoid DRM or access-control bypasses, MEDIAFLOW does not scrape protected video streams by default. Verified metadata and every available thumbnail resolution are ready to download right now. If you own this video, you can download your original file from YouTube Studio or convert any local file in Utilities.",
-            officialAlternativeLabel: "Open YouTube Studio",
-            officialAlternativeUrl: "https://studio.youtube.com",
-          },
+      limitation,
       fetchedAt: new Date().toISOString(),
       cached: false,
     };

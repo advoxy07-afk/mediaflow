@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: mediaflow
+    runtime: docker
+    plan: free
+    autoDeploy: true
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MEDIAFLOW_ENABLE_YTDLP
+        value: "true"
+      - key: MEDIAFLOW_MAX_DOWNLOAD_MB
+        value: "200"
+      - key: MEDIAFLOW_MAX_UPLOAD_MB
+        value: "50"
+      - key: MEDIAFLOW_TEMP_TTL_MS
+        value: "900000"
+      - key: NEXT_PUBLIC_GITHUB_URL
+        value: https://github.com/advoxy07-afk/mediaflow
