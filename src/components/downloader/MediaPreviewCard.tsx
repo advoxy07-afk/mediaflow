@@ -18,6 +18,7 @@ import {
 import { PlatformIcon } from "@/components/ui/Icons";
 import { Badge, Button, Card } from "@/components/ui/Primitives";
 import { useToast } from "@/components/ui/Toast";
+import { convertImageInBrowser, triggerBlobDownload } from "@/lib/browser-media";
 import { buildThumbnailProxyUrl, formatBytes, formatDuration } from "@/lib/format";
 import { addHistoryEntry } from "@/lib/history";
 import type { InspectedMedia, ProcessJob } from "@/lib/types";
@@ -37,6 +38,7 @@ export function MediaPreviewCard({
   const [progress, setProgress] = useState<number>(0);
   const [errorMsg, setErrorMsg] = useState<string>("");
   const [activeCarouselIdx, setActiveCarouselIdx] = useState(0);
+  const [imageSaveAs, setImageSaveAs] = useState<"orig" | "png" | "webp">("orig");
 
   const selectedOption = useMemo(
     () => media.options.find((o) => o.id === selectedId) ?? media.options[0],
@@ -47,7 +49,15 @@ export function MediaPreviewCard({
     media.isCarousel && media.items[activeCarouselIdx]?.thumbnailUrl
       ? media.items[activeCarouselIdx].thumbnailUrl
       : media.thumbnailUrl;
-  const thumbSrc = buildThumbnailProxyUrl(activeThumbRaw);
+  const thumbSrc =
+    media.platform === "direct" ? activeThumbRaw : buildThumbnailProxyUrl(activeThumbRaw);
+
+  const isDirectVideo =
+    media.platform === "direct" && media.options.some((o) => o.kind === "video");
+  const isDirectAudio =
+    media.platform === "direct" &&
+    !isDirectVideo &&
+    media.options.some((o) => o.kind === "audio");
 
   async function triggerRealDownload(downloadUrl: string, suggestedName?: string) {
     setPhase("downloading");
@@ -84,14 +94,24 @@ export function MediaPreviewCard({
       setProgress(100);
     }
 
-    const objectUrl = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = objectUrl;
-    anchor.download = suggestedName || "mediaflow-export";
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
+    // Optional instant browser-side PNG/WebP conversion for thumbnails on Vercel
+    if (
+      selectedOption?.kind === "image" &&
+      media.platform !== "direct" &&
+      (imageSaveAs === "png" || imageSaveAs === "webp")
+    ) {
+      setStatusText(`Converting to ${imageSaveAs.toUpperCase()} in browser…`);
+      const converted = await convertImageInBrowser(
+        blob,
+        suggestedName || "mediaflow-thumbnail.jpg",
+        imageSaveAs,
+        { quality: 0.92 }
+      );
+      triggerBlobDownload(converted.blob, converted.fileName);
+      return converted.blob.size;
+    }
+
+    triggerBlobDownload(blob, suggestedName || "mediaflow-export");
     return blob.size;
   }
 
@@ -103,6 +123,49 @@ export function MediaPreviewCard({
     setProgress(12);
 
     try {
+      // Handle verified direct public media URLs cleanly without buffering through Vercel
+      if (selectedOption.id === "direct-original" && selectedOption.sourceUrl) {
+        try {
+          const downloadedBytes = await triggerRealDownload(
+            selectedOption.sourceUrl,
+            media.title
+          );
+          addHistoryEntry({
+            title: media.title,
+            platform: media.platform,
+            sourceUrl: media.normalizedUrl,
+            thumbnailUrl: media.thumbnailUrl,
+            format: selectedOption.format,
+            qualityLabel: selectedOption.qualityLabel,
+            status: "completed",
+            sizeBytes: downloadedBytes,
+          });
+          setPhase("done");
+          setProgress(100);
+          setStatusText(`Saved ${media.title}`);
+          notify(`Downloaded ${selectedOption.format}`, "success");
+          return;
+        } catch {
+          // Cross-origin host blocks fetch(): open verified origin cleanly in a new tab
+          window.open(selectedOption.sourceUrl, "_blank", "noopener,noreferrer");
+          addHistoryEntry({
+            title: media.title,
+            platform: media.platform,
+            sourceUrl: media.normalizedUrl,
+            thumbnailUrl: media.thumbnailUrl,
+            format: selectedOption.format,
+            qualityLabel: selectedOption.qualityLabel,
+            status: "completed",
+            sizeBytes: selectedOption.sizeBytes,
+          });
+          setPhase("done");
+          setProgress(100);
+          setStatusText("Opened verified source file in a new tab");
+          notify("Opened verified direct file (origin blocks cross-site fetch)", "info");
+          return;
+        }
+      }
+
       const res = await fetch("/api/media/process", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -154,7 +217,7 @@ export function MediaPreviewCard({
         platform: media.platform,
         sourceUrl: media.normalizedUrl,
         thumbnailUrl: media.thumbnailUrl,
-        format: selectedOption.format,
+        format: selectedOption.kind === "image" && imageSaveAs !== "orig" ? imageSaveAs.toUpperCase() : selectedOption.format,
         qualityLabel: selectedOption.qualityLabel,
         status: "completed",
         sizeBytes: job.sizeBytes || downloadedBytes,
@@ -163,7 +226,7 @@ export function MediaPreviewCard({
       setPhase("done");
       setProgress(100);
       setStatusText(`Saved ${job.fileName ?? selectedOption.format}`);
-      notify(`Downloaded ${selectedOption.format} (${selectedOption.qualityLabel})`, "success");
+      notify(`Downloaded ${selectedOption.kind === "image" && imageSaveAs !== "orig" ? imageSaveAs.toUpperCase() : selectedOption.format} (${selectedOption.qualityLabel})`, "success");
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Download failed. Please retry.";
       setPhase("error");
@@ -196,7 +259,25 @@ export function MediaPreviewCard({
           {/* Preview column */}
           <div className="space-y-4">
             <div className="relative aspect-video w-full overflow-hidden rounded-[14px] border border-[var(--border)] bg-[var(--bg-secondary)]">
-              {thumbSrc ? (
+              {isDirectVideo ? (
+                <video
+                  src={media.normalizedUrl}
+                  controls
+                  playsInline
+                  preload="metadata"
+                  className="h-full w-full object-contain bg-black"
+                />
+              ) : isDirectAudio ? (
+                <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-4">
+                  <PlatformIcon platform="direct" className="h-7 w-7 text-[var(--accent-blue)]" />
+                  <audio
+                    src={media.normalizedUrl}
+                    controls
+                    preload="metadata"
+                    className="w-full"
+                  />
+                </div>
+              ) : thumbSrc ? (
                 <img
                   src={thumbSrc}
                   alt={media.title}
@@ -421,16 +502,34 @@ export function MediaPreviewCard({
               )}
 
               <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-                <p className="text-[12px] text-[var(--text-muted)]">
-                  {selectedOption ? (
-                    <>
-                      {selectedOption.format} · {selectedOption.qualityLabel}
-                      {selectedOption.sizeBytes ? ` · ${formatBytes(selectedOption.sizeBytes)}` : ""}
-                    </>
-                  ) : (
-                    "Select an available export"
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <p className="text-[12px] text-[var(--text-muted)]">
+                    {selectedOption ? (
+                      <>
+                        {selectedOption.kind === "image" && media.platform !== "direct" && imageSaveAs !== "orig"
+                          ? imageSaveAs.toUpperCase()
+                          : selectedOption.format}{" "}
+                        · {selectedOption.qualityLabel}
+                        {selectedOption.sizeBytes ? ` · ${formatBytes(selectedOption.sizeBytes)}` : ""}
+                      </>
+                    ) : (
+                      "Select an available export"
+                    )}
+                  </p>
+
+                  {selectedOption?.kind === "image" && media.platform !== "direct" && (
+                    <select
+                      aria-label="Convert thumbnail format in browser"
+                      value={imageSaveAs}
+                      onChange={(e) => setImageSaveAs(e.target.value as typeof imageSaveAs)}
+                      className="h-8 rounded-[8px] border border-[var(--border)] bg-[var(--bg-secondary)] px-2 text-[12px] font-medium text-[var(--text-primary)] focus:border-[var(--accent-blue)] focus:outline-none"
+                    >
+                      <option value="orig">Original JPG</option>
+                      <option value="png">Convert → PNG</option>
+                      <option value="webp">Convert → WebP</option>
+                    </select>
                   )}
-                </p>
+                </div>
 
                 <Button
                   variant="primary"

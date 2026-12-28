@@ -8,22 +8,31 @@ import {
   CheckCircle2,
   Download,
   FileSearch,
+  Film,
   Image as ImageIcon,
   Music,
   Upload,
 } from "lucide-react";
 import { Badge, Button, Card } from "@/components/ui/Primitives";
 import { useToast } from "@/components/ui/Toast";
+import {
+  captureVideoFrameInBrowser,
+  convertAudioInBrowser,
+  convertImageInBrowser,
+  inspectMediaInBrowser,
+  triggerBlobDownload,
+} from "@/lib/browser-media";
 import { buildThumbnailProxyUrl, formatBytes, formatDuration } from "@/lib/format";
 import type { InspectedMedia, UtilityFileReport } from "@/lib/types";
 
-type TabId = "thumbnail" | "audio" | "image" | "inspect";
+type TabId = "thumbnail" | "audio" | "image" | "frames" | "inspect";
 
 const TABS: Array<{ id: TabId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-  { id: "thumbnail", label: "Thumbnail viewer", icon: ImageIcon },
-  { id: "audio", label: "Audio converter", icon: Music },
-  { id: "image", label: "Image converter", icon: ImageIcon },
-  { id: "inspect", label: "File inspector", icon: FileSearch },
+  { id: "thumbnail", label: "Thumbnails", icon: ImageIcon },
+  { id: "audio", label: "Audio", icon: Music },
+  { id: "image", label: "Images", icon: ImageIcon },
+  { id: "frames", label: "Video frames", icon: Film },
+  { id: "inspect", label: "Inspector", icon: FileSearch },
 ];
 
 export default function UtilitiesPage() {
@@ -35,11 +44,14 @@ export default function UtilitiesPage() {
   const [thumbLoading, setThumbLoading] = useState(false);
   const [thumbResult, setThumbResult] = useState<InspectedMedia | null>(null);
   const [thumbError, setThumbError] = useState("");
+  const [thumbExportFormat, setThumbExportFormat] = useState<"orig" | "png" | "webp">("orig");
 
-  // Shared file utility state
+  // Shared local file utility state
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [utilLoading, setUtilLoading] = useState(false);
+  const [utilStage, setUtilStage] = useState("");
+  const [utilProgress, setUtilProgress] = useState(0);
   const [utilError, setUtilError] = useState("");
   const [utilSuccess, setUtilSuccess] = useState("");
   const [report, setReport] = useState<UtilityFileReport | null>(null);
@@ -50,15 +62,45 @@ export default function UtilitiesPage() {
 
   // Image options
   const [imageFormat, setImageFormat] = useState<"webp" | "png" | "jpg">("webp");
+  const [imageQuality, setImageQuality] = useState(90);
   const [maxWidth, setMaxWidth] = useState("");
+
+  // Video frame grabber options
+  const [frameTime, setFrameTime] = useState(0);
+  const [frameDuration, setFrameDuration] = useState(0);
+  const [frameFormat, setFrameFormat] = useState<"png" | "jpg" | "webp">("png");
 
   function switchTab(next: TabId) {
     setActiveTab(next);
     setUtilError("");
     setUtilSuccess("");
+    setUtilStage("");
+    setUtilProgress(0);
     setReport(null);
     setSelectedFile(null);
+    setFrameTime(0);
+    setFrameDuration(0);
     if (fileInputRef.current) fileInputRef.current.value = "";
+  }
+
+  async function handleFileSelected(file: File | null) {
+    setSelectedFile(file);
+    setUtilError("");
+    setUtilSuccess("");
+    setUtilStage("");
+    setUtilProgress(0);
+    setReport(null);
+    setFrameTime(0);
+    setFrameDuration(0);
+
+    if (file && activeTab === "frames") {
+      try {
+        const info = await inspectMediaInBrowser(file);
+        if (info.durationSeconds) setFrameDuration(info.durationSeconds);
+      } catch {
+        // ignore preview metadata error
+      }
+    }
   }
 
   async function handleThumbnailLookup(e: React.FormEvent) {
@@ -77,9 +119,9 @@ export default function UtilitiesPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url: thumbUrl.trim() }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
       if (!res.ok) {
-        throw new Error(data?.error?.message || "Could not retrieve thumbnails.");
+        throw new Error(data?.error?.message || `Could not retrieve thumbnails (HTTP ${res.status}).`);
       }
       setThumbResult(data as InspectedMedia);
     } catch (err) {
@@ -89,36 +131,39 @@ export default function UtilitiesPage() {
     }
   }
 
-  async function downloadThumbOption(optionId: string, format: string) {
+  async function downloadThumbOption(optionId: string, format: string, sourceUrl?: string) {
     if (!thumbResult) return;
     try {
-      const res = await fetch("/api/media/process", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: thumbResult.normalizedUrl, optionId }),
+      const params = new URLSearchParams({
+        url: thumbResult.normalizedUrl,
+        optionId,
       });
-      const job = await res.json();
-      if (!res.ok || !job.downloadUrl) {
-        throw new Error(job?.error?.message || "Could not prepare thumbnail.");
+      const proxyRes = await fetch(
+        sourceUrl ? `/api/media/thumbnail?url=${encodeURIComponent(sourceUrl)}` : `/api/media/download?${params.toString()}`
+      );
+      if (!proxyRes.ok) throw new Error("Failed to download thumbnail image.");
+      const sourceBlob = await proxyRes.blob();
+
+      if (thumbExportFormat === "png" || thumbExportFormat === "webp") {
+        const converted = await convertImageInBrowser(
+          sourceBlob,
+          `thumbnail-${optionId}.jpg`,
+          thumbExportFormat,
+          { quality: 0.92 }
+        );
+        triggerBlobDownload(converted.blob, converted.fileName);
+        notify(`Saved ${thumbExportFormat.toUpperCase()} thumbnail (${converted.width}×${converted.height})`, "success");
+      } else {
+        const ext = format.toLowerCase();
+        triggerBlobDownload(sourceBlob, `mediaflow-${optionId}.${ext}`);
+        notify(`Saved ${format} thumbnail`, "success");
       }
-      const fileRes = await fetch(job.downloadUrl);
-      if (!fileRes.ok) throw new Error("Failed to download image file.");
-      const blob = await fileRes.blob();
-      const objUrl = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = objUrl;
-      a.download = job.fileName || `thumbnail.${format.toLowerCase()}`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.setTimeout(() => URL.revokeObjectURL(objUrl), 10_000);
-      notify(`Saved ${format} thumbnail`, "success");
     } catch (err) {
       notify(err instanceof Error ? err.message : "Thumbnail export failed.", "error");
     }
   }
 
-  async function runFileUtility(action: "inspect" | "convert-audio" | "convert-image") {
+  async function runLocalUtility() {
     if (!selectedFile) {
       setUtilError("Please choose a local file first.");
       return;
@@ -127,58 +172,67 @@ export default function UtilitiesPage() {
     setUtilLoading(true);
     setUtilError("");
     setUtilSuccess("");
+    setUtilProgress(0);
+    setUtilStage("");
 
     try {
-      const form = new FormData();
-      form.append("file", selectedFile);
-      form.append("action", action);
-
-      if (action === "convert-audio") {
-        form.append("targetFormat", audioFormat);
-        form.append("bitrateKbps", String(audioBitrate));
-      } else if (action === "convert-image") {
-        form.append("targetFormat", imageFormat);
-        if (maxWidth.trim()) form.append("maxWidth", maxWidth.trim());
-      }
-
-      const res = await fetch("/api/media/utility", {
-        method: "POST",
-        body: form,
-      });
-
-      if (!res.ok) {
-        const errBody = await res.json().catch(() => null);
-        throw new Error(errBody?.error?.message || "Processing failed.");
-      }
-
-      if (action === "inspect") {
-        const data = (await res.json()) as UtilityFileReport;
-        setReport(data);
-        setUtilSuccess("File analyzed successfully.");
+      if (activeTab === "inspect") {
+        setUtilStage("Inspecting file locally…");
+        const localReport = await inspectMediaInBrowser(selectedFile);
+        setReport(localReport);
+        setUtilSuccess("Analyzed instantaneously in your browser (zero upload).");
         return;
       }
 
-      const disp = res.headers.get("content-disposition") || "";
-      const match = /filename="([^"]+)"/.exec(disp);
-      const downloadName = match?.[1] || `mediaflow-output.${action === "convert-audio" ? audioFormat : imageFormat}`;
-      const blob = await res.blob();
-      const objUrl = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = objUrl;
-      a.download = downloadName;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.setTimeout(() => URL.revokeObjectURL(objUrl), 10_000);
+      if (activeTab === "image") {
+        setUtilStage(`Converting to ${imageFormat.toUpperCase()} in your browser…`);
+        const parsedWidth = maxWidth.trim() ? Number.parseInt(maxWidth.trim(), 10) : undefined;
+        const result = await convertImageInBrowser(
+          selectedFile,
+          selectedFile.name,
+          imageFormat,
+          {
+            maxWidth: parsedWidth,
+            quality: imageQuality / 100,
+          }
+        );
+        triggerBlobDownload(result.blob, result.fileName);
+        setUtilSuccess(
+          `Saved ${result.fileName} (${result.width}×${result.height}, ${formatBytes(result.blob.size)}) — processed locally.`
+        );
+        notify(`Saved ${result.fileName}`, "success");
+        return;
+      }
 
-      setUtilSuccess(`Converted and saved ${downloadName} (${formatBytes(blob.size)}).`);
-      notify(`Saved ${downloadName}`, "success");
+      if (activeTab === "frames") {
+        setUtilStage("Capturing full-resolution video frame…");
+        const frame = await captureVideoFrameInBrowser(selectedFile, frameTime, frameFormat);
+        triggerBlobDownload(frame.blob, frame.fileName);
+        setUtilSuccess(
+          `Captured ${frame.fileName} (${frame.width}×${frame.height}, ${formatBytes(frame.blob.size)}).`
+        );
+        notify(`Saved frame ${frame.fileName}`, "success");
+        return;
+      }
+
+      if (activeTab === "audio") {
+        const result = await convertAudioInBrowser(selectedFile, audioFormat, audioBitrate, {
+          onStage: (label) => setUtilStage(label),
+          onProgress: (pct) => setUtilProgress(pct),
+        });
+        triggerBlobDownload(result.blob, result.fileName);
+        setUtilSuccess(
+          `Saved ${result.fileName} (${formatBytes(result.blob.size)}) — converted locally with ffmpeg.wasm.`
+        );
+        notify(`Saved ${result.fileName}`, "success");
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Operation failed.";
       setUtilError(msg);
       notify(msg, "error");
     } finally {
       setUtilLoading(false);
+      setUtilStage("");
     }
   }
 
@@ -187,13 +241,15 @@ export default function UtilitiesPage() {
   return (
     <div className="mx-auto max-w-[1000px] px-5 py-12 sm:px-6 sm:py-16">
       <div className="mb-10 space-y-3">
-        <h1 className="text-[32px] leading-tight font-semibold tracking-[-0.03em] text-[var(--text-primary)] sm:text-[38px]">
-          Media utilities
-        </h1>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h1 className="text-[32px] leading-tight font-semibold tracking-[-0.03em] text-[var(--text-primary)] sm:text-[38px]">
+            Media utilities
+          </h1>
+          <Badge tone="success">100% free · Runs in browser</Badge>
+        </div>
         <p className="max-w-2xl text-[15px] leading-relaxed text-[var(--text-secondary)]">
-          Inspect public thumbnails or process media files you already own using
-          MEDIAFLOW’s real server-side FFmpeg and ffprobe engine. Uploaded files
-          are processed in temporary storage and deleted immediately after each request.
+          Zero-upload tools that run directly on your device—no file-size server caps,
+          no waiting queues, and your local files never leave your browser.
         </p>
       </div>
 
@@ -213,7 +269,7 @@ export default function UtilitiesPage() {
               role="tab"
               aria-selected={active}
               onClick={() => switchTab(tab.id)}
-              className={`inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-2 rounded-[10px] px-4 text-[14px] font-medium transition-colors ${
+              className={`inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-2 rounded-[10px] px-3.5 text-[14px] font-medium transition-colors ${
                 active
                   ? "bg-[var(--surface)] text-[var(--text-primary)] shadow-[var(--shadow-sm)]"
                   : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -263,11 +319,28 @@ export default function UtilitiesPage() {
 
           {thumbResult && (
             <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <h2 className="text-[17px] font-semibold text-[var(--text-primary)]">
                   {thumbResult.title}
                 </h2>
-                <Badge tone="blue">{imageOptions.length} verified image{imageOptions.length === 1 ? "" : "s"}</Badge>
+                <div className="flex items-center gap-2">
+                  <label htmlFor="thumb-export-fmt" className="text-[12px] text-[var(--text-secondary)]">
+                    Save as:
+                  </label>
+                  <select
+                    id="thumb-export-fmt"
+                    value={thumbExportFormat}
+                    onChange={(e) => setThumbExportFormat(e.target.value as typeof thumbExportFormat)}
+                    className="h-8 rounded-[9px] border border-[var(--border)] bg-[var(--surface)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] focus:border-[var(--accent-blue)] focus:outline-none"
+                  >
+                    <option value="orig">Original (JPG)</option>
+                    <option value="png">Lossless PNG</option>
+                    <option value="webp">Compact WebP</option>
+                  </select>
+                  <Badge tone="blue">
+                    {imageOptions.length} verified
+                  </Badge>
+                </div>
               </div>
 
               {imageOptions.length === 0 ? (
@@ -296,14 +369,14 @@ export default function UtilitiesPage() {
                               {opt.label}
                             </p>
                             <p className="tabular-nums text-[12px] text-[var(--text-secondary)]">
-                              {opt.qualityLabel} · {opt.format}
+                              {opt.qualityLabel} · {thumbExportFormat === "orig" ? opt.format : thumbExportFormat.toUpperCase()}
                               {opt.sizeBytes ? ` · ${formatBytes(opt.sizeBytes)}` : ""}
                             </p>
                           </div>
                           <Button
                             variant="secondary"
                             size="sm"
-                            onClick={() => downloadThumbOption(opt.id, opt.format)}
+                            onClick={() => downloadThumbOption(opt.id, opt.format, opt.sourceUrl)}
                           >
                             <Download className="h-3.5 w-3.5" />
                             Save
@@ -319,7 +392,7 @@ export default function UtilitiesPage() {
         </motion.div>
       )}
 
-      {/* Local file utilities (Audio / Image / Inspector) */}
+      {/* Local zero-upload browser utilities */}
       {activeTab !== "thumbnail" && (
         <motion.div
           key={activeTab}
@@ -331,21 +404,24 @@ export default function UtilitiesPage() {
             <div className="space-y-1">
               <h2 className="text-[18px] font-semibold text-[var(--text-primary)]">
                 {activeTab === "audio"
-                  ? "Extract or convert audio"
+                  ? "Extract or convert audio (in browser)"
                   : activeTab === "image"
-                  ? "Convert or resize image"
-                  : "Inspect file metadata"}
+                  ? "Convert or resize image (instant)"
+                  : activeTab === "frames"
+                  ? "Capture video frame (instant)"
+                  : "Inspect file metadata (instant)"}
               </h2>
               <p className="text-[14px] text-[var(--text-secondary)]">
                 {activeTab === "audio"
-                  ? "Upload a video or audio file you own (up to 50 MB) to extract or convert its audio stream."
+                  ? "Extract audio from video or convert audio to MP3, M4A, WAV, OGG, or FLAC using ffmpeg.wasm directly on your device. First run downloads the ~30 MB core once."
                   : activeTab === "image"
-                  ? "Convert JPG, PNG, WebP, or GIF images while preserving quality or capping width."
-                  : "Analyze real container, codec, resolution, duration, bitrate, and MIME type via ffprobe."}
+                  ? "Convert JPG, PNG, WebP, or GIF images locally via Canvas—instantaneous and completely private."
+                  : activeTab === "frames"
+                  ? "Grab a full-resolution PNG, JPG, or WebP still frame from any local video file without uploading it."
+                  : "Read real container, dimensions, duration, estimated bitrate, MIME type, and file size locally."}
               </p>
             </div>
 
-            {/* File drop / pick area */}
             <label className="flex cursor-pointer flex-col items-center justify-center gap-3 rounded-[16px] border border-dashed border-[var(--border-strong)] bg-[var(--bg-secondary)] px-6 py-10 text-center transition-colors hover:border-[var(--accent-blue)]/60">
               <span className="flex h-11 w-11 items-center justify-center rounded-[12px] border border-[var(--border)] bg-[var(--surface)] text-[var(--accent-blue)]">
                 <Upload className="h-5 w-5" />
@@ -357,7 +433,7 @@ export default function UtilitiesPage() {
                 <p className="tabular-nums text-[12px] text-[var(--text-muted)]">
                   {selectedFile
                     ? `${formatBytes(selectedFile.size)} · ${selectedFile.type || "unknown type"}`
-                    : "Processed transiently on server and removed immediately"}
+                    : "Stays 100% on your device — never uploaded"}
                 </p>
               </div>
               <input
@@ -368,15 +444,11 @@ export default function UtilitiesPage() {
                     ? "audio/*,video/*"
                     : activeTab === "image"
                     ? "image/*"
+                    : activeTab === "frames"
+                    ? "video/*"
                     : "image/*,audio/*,video/*"
                 }
-                onChange={(e) => {
-                  const f = e.target.files?.[0] ?? null;
-                  setSelectedFile(f);
-                  setUtilError("");
-                  setUtilSuccess("");
-                  setReport(null);
-                }}
+                onChange={(e) => void handleFileSelected(e.target.files?.[0] ?? null)}
                 className="sr-only"
               />
             </label>
@@ -422,7 +494,7 @@ export default function UtilitiesPage() {
             )}
 
             {activeTab === "image" && (
-              <div className="grid gap-4 sm:grid-cols-2">
+              <div className="grid gap-4 sm:grid-cols-3">
                 <div className="space-y-1.5">
                   <label htmlFor="image-format" className="text-[13px] font-medium text-[var(--text-secondary)]">
                     Target format
@@ -440,20 +512,91 @@ export default function UtilitiesPage() {
                 </div>
 
                 <div className="space-y-1.5">
+                  <label htmlFor="image-quality" className="text-[13px] font-medium text-[var(--text-secondary)]">
+                    Quality ({imageQuality}%)
+                  </label>
+                  <input
+                    id="image-quality"
+                    type="range"
+                    min={40}
+                    max={100}
+                    disabled={imageFormat === "png"}
+                    value={imageQuality}
+                    onChange={(e) => setImageQuality(Number(e.target.value))}
+                    className="h-11 w-full accent-[var(--accent-blue)] disabled:opacity-40"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
                   <label htmlFor="image-max-width" className="text-[13px] font-medium text-[var(--text-secondary)]">
-                    Max width in px (optional)
+                    Max width px (optional)
                   </label>
                   <input
                     id="image-max-width"
                     type="number"
                     min={64}
-                    max={4096}
+                    max={8192}
                     value={maxWidth}
                     onChange={(e) => setMaxWidth(e.target.value)}
-                    placeholder="Keep original width"
+                    placeholder="Original width"
                     className="h-11 w-full rounded-[11px] border border-[var(--border)] bg-[var(--bg-secondary)] px-3 text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-blue)] focus:outline-none"
                   />
                 </div>
+              </div>
+            )}
+
+            {activeTab === "frames" && (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <label htmlFor="frame-time" className="text-[13px] font-medium text-[var(--text-secondary)]">
+                    Timestamp ({formatDuration(frameTime)}
+                    {frameDuration > 0 ? ` / ${formatDuration(frameDuration)}` : ""})
+                  </label>
+                  <input
+                    id="frame-time"
+                    type="range"
+                    min={0}
+                    max={Math.max(1, Math.floor(frameDuration))}
+                    step={0.5}
+                    disabled={!selectedFile || frameDuration <= 0}
+                    value={frameTime}
+                    onChange={(e) => setFrameTime(Number(e.target.value))}
+                    className="h-11 w-full accent-[var(--accent-blue)] disabled:opacity-40"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="frame-format" className="text-[13px] font-medium text-[var(--text-secondary)]">
+                    Image format
+                  </label>
+                  <select
+                    id="frame-format"
+                    value={frameFormat}
+                    onChange={(e) => setFrameFormat(e.target.value as typeof frameFormat)}
+                    className="h-11 w-full rounded-[11px] border border-[var(--border)] bg-[var(--bg-secondary)] px-3 text-[14px] text-[var(--text-primary)] focus:border-[var(--accent-blue)] focus:outline-none"
+                  >
+                    <option value="png">PNG (lossless)</option>
+                    <option value="jpg">JPG (universal)</option>
+                    <option value="webp">WebP (compact)</option>
+                  </select>
+                </div>
+              </div>
+            )}
+
+            {utilLoading && (
+              <div className="space-y-2" aria-live="polite">
+                <div className="flex items-center justify-between text-[12px] text-[var(--text-secondary)]">
+                  <span>{utilStage || "Processing locally…"}</span>
+                  {utilProgress > 0 && <span className="tabular-nums font-medium">{utilProgress}%</span>}
+                </div>
+                {utilProgress > 0 && (
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-secondary)]">
+                    <div
+                      className="h-full rounded-full bg-[var(--accent-blue)] transition-all duration-150"
+                      style={{ width: `${utilProgress}%` }}
+                    />
+                  </div>
+                )}
               </div>
             )}
 
@@ -477,20 +620,14 @@ export default function UtilitiesPage() {
                 size="lg"
                 disabled={!selectedFile}
                 loading={utilLoading}
-                onClick={() =>
-                  runFileUtility(
-                    activeTab === "audio"
-                      ? "convert-audio"
-                      : activeTab === "image"
-                      ? "convert-image"
-                      : "inspect"
-                  )
-                }
+                onClick={runLocalUtility}
               >
                 {activeTab === "audio"
                   ? `Convert to ${audioFormat.toUpperCase()}`
                   : activeTab === "image"
                   ? `Convert to ${imageFormat.toUpperCase()}`
+                  : activeTab === "frames"
+                  ? `Capture ${frameFormat.toUpperCase()} frame`
                   : "Analyze file"}
               </Button>
             </div>
@@ -521,7 +658,7 @@ export default function UtilitiesPage() {
                   </div>
                   {report.container && (
                     <div>
-                      <dt className="text-[12px] text-[var(--text-muted)]">Container</dt>
+                      <dt className="text-[12px] text-[var(--text-muted)]">Format</dt>
                       <dd className="mt-0.5 text-[14px] font-medium text-[var(--text-primary)]">
                         {report.container}
                       </dd>
@@ -543,27 +680,11 @@ export default function UtilitiesPage() {
                       </dd>
                     </div>
                   )}
-                  {report.codec && (
+                  {report.bitrateBps !== undefined && (
                     <div>
-                      <dt className="text-[12px] text-[var(--text-muted)]">Codec</dt>
-                      <dd className="mt-0.5 text-[14px] font-medium uppercase text-[var(--text-primary)]">
-                        {report.codec}
-                      </dd>
-                    </div>
-                  )}
-                  {report.sampleRateHz && (
-                    <div>
-                      <dt className="text-[12px] text-[var(--text-muted)]">Sample rate</dt>
+                      <dt className="text-[12px] text-[var(--text-muted)]">Avg bitrate</dt>
                       <dd className="tabular-nums mt-0.5 text-[14px] font-medium text-[var(--text-primary)]">
-                        {(report.sampleRateHz / 1000).toFixed(1)} kHz
-                      </dd>
-                    </div>
-                  )}
-                  {report.fps && (
-                    <div>
-                      <dt className="text-[12px] text-[var(--text-muted)]">Frame rate</dt>
-                      <dd className="tabular-nums mt-0.5 text-[14px] font-medium text-[var(--text-primary)]">
-                        {report.fps} fps
+                        {Math.round(report.bitrateBps / 1000)} kbps
                       </dd>
                     </div>
                   )}

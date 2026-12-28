@@ -11,6 +11,8 @@
     "test": "tsx --test tests/*.test.ts"
   },
   "dependencies": {
+    "@ffmpeg/ffmpeg": "^0.13.0",
+    "@ffmpeg/util": "^0.13.0",
     "framer-motion": "^15.0.3",
     "lucide-react": "^1.96.0",
     "next": "16.5.3",

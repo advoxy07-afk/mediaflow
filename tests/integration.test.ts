@@ -19,9 +19,10 @@ describe("real backend integration", () => {
   it("reports real FFmpeg capabilities and platform adapters", async () => {
     const caps = await mediaService.getCapabilities();
     assert.equal(caps.ffmpeg.available, true);
-    assert.equal(caps.platforms.length, 2);
+    assert.equal(caps.platforms.length, 3);
     assert.ok(caps.platforms.some((p) => p.platform === "youtube"));
     assert.ok(caps.platforms.some((p) => p.platform === "instagram"));
+    assert.ok(caps.platforms.some((p) => p.platform === "direct"));
   });
 
   it("inspects a real YouTube video via oEmbed and verifies CDN thumbnails", async () => {

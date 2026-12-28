@@ -256,9 +256,38 @@ export function validateAndParseMediaUrl(rawInput: string): ParsedPlatformUrl {
     return parseInstagramUrl(parsed, trimmed);
   }
 
+  const ext = parsed.pathname.split(".").pop()?.toLowerCase() ?? "";
+  if (
+    parsed.pathname.includes(".") &&
+    new Set([
+      "mp4",
+      "webm",
+      "mov",
+      "mp3",
+      "m4a",
+      "wav",
+      "ogg",
+      "flac",
+      "jpg",
+      "jpeg",
+      "png",
+      "webp",
+      "gif",
+    ]).has(ext)
+  ) {
+    return {
+      platform: "direct",
+      platformDisplayName: "Direct Link",
+      contentType:
+        ext === "mp4" || ext === "webm" || ext === "mov" ? "video" : "post",
+      originalUrl: trimmed,
+      normalizedUrl: parsed.toString(),
+    };
+  }
+
   throw new MediaflowError(
     "UNSUPPORTED_DOMAIN",
-    "This domain isn't supported yet. MEDIAFLOW currently supports YouTube and Instagram URLs.",
+    "This domain isn't supported yet. Paste a YouTube link, an Instagram link, or a direct media file URL (.mp4, .mp3, .wav, .png, .jpg, .webp).",
     { status: 400 }
   );
 }

@@ -335,6 +335,25 @@ export async function createProcessJob(
   const jobId = crypto.randomBytes(16).toString("hex");
   const now = Date.now();
 
+  // Direct public media URLs download straight from the verified origin (bypasses Vercel 4.5 MB cap)
+  if (option.id === "direct-original" && option.sourceUrl) {
+    return {
+      jobId,
+      status: "ready",
+      progress: 100,
+      stageLabel: "Ready",
+      platform: inspected.platform,
+      sourceUrl: inspected.normalizedUrl,
+      optionId: option.id,
+      fileName: sanitizeFilename(inspected.title || "mediaflow-file"),
+      mimeType: option.mimeType,
+      sizeBytes: option.sizeBytes,
+      downloadUrl: option.sourceUrl,
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
+
   // Stateless exports for images and JSON metadata so downloads never depend on shared
   // in-memory Maps or /tmp across serverless instances (e.g., Vercel).
   if (option.kind === "metadata" || option.kind === "image") {

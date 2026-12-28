@@ -10,12 +10,13 @@ import { addHistoryEntry } from "@/lib/history";
 import type { InspectedMedia } from "@/lib/types";
 import { MediaPreviewCard } from "./MediaPreviewCard";
 
-function detectClientPlatform(input: string): "youtube" | "instagram" | null {
+function detectClientPlatform(input: string): "youtube" | "instagram" | "direct" | null {
   const trimmed = input.trim();
   if (!trimmed) return null;
   const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
   try {
-    const host = new URL(candidate).hostname.toLowerCase();
+    const parsed = new URL(candidate);
+    const host = parsed.hostname.toLowerCase();
     if (
       host === "youtube.com" ||
       host === "www.youtube.com" ||
@@ -32,6 +33,13 @@ function detectClientPlatform(input: string): "youtube" | "instagram" | null {
       host === "m.instagram.com"
     ) {
       return "instagram";
+    }
+    const ext = parsed.pathname.split(".").pop()?.toLowerCase() ?? "";
+    if (
+      parsed.pathname.includes(".") &&
+      ["mp4", "webm", "mov", "mp3", "m4a", "wav", "ogg", "flac", "jpg", "jpeg", "png", "webp", "gif"].includes(ext)
+    ) {
+      return "direct";
     }
     return null;
   } catch {
@@ -259,17 +267,27 @@ export function DownloaderWorkbench() {
           ) : detectedPlatform ? (
             <p className="inline-flex items-center gap-1.5 text-[var(--text-secondary)]">
               <span className="h-1.5 w-1.5 rounded-full bg-[var(--success)]" />
-              Detected {detectedPlatform === "youtube" ? "YouTube" : "Instagram"} link
+              Detected{" "}
+              {detectedPlatform === "youtube"
+                ? "YouTube"
+                : detectedPlatform === "instagram"
+                ? "Instagram"
+                : "direct media"}{" "}
+              link
             </p>
           ) : (
             <div className="flex w-full flex-wrap items-center justify-center gap-x-5 gap-y-1.5 text-[var(--text-muted)]">
               <span className="inline-flex items-center gap-1.5">
                 <PlatformIcon platform="youtube" className="h-4 w-4" />
-                YouTube videos & Shorts
+                YouTube
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <PlatformIcon platform="instagram" className="h-4 w-4" />
-                Instagram Reels & posts
+                Instagram
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <PlatformIcon platform="direct" className="h-4 w-4" />
+                Direct .mp4 / .mp3 / images
               </span>
             </div>
           )}

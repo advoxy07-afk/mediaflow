@@ -47,9 +47,28 @@ export function PlatformIcon({
   platform,
   className = "w-4 h-4",
 }: {
-  platform: "youtube" | "instagram";
+  platform: "youtube" | "instagram" | "direct";
   className?: string;
 }) {
+  if (platform === "direct") {
+    return (
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className={className}>
+        <path
+          d="M10 13a5 5 0 0 0 7.54.54l2.92-2.92a5 5 0 0 0-7.07-7.07l-1.72 1.71"
+          stroke="currentColor"
+          strokeWidth="1.75"
+          strokeLinecap="round"
+        />
+        <path
+          d="M14 11a5 5 0 0 0-7.54-.54l-2.92 2.92a5 5 0 0 0 7.07 7.07l1.71-1.71"
+          stroke="currentColor"
+          strokeWidth="1.75"
+          strokeLinecap="round"
+        />
+      </svg>
+    );
+  }
+
   if (platform === "youtube") {
     return (
       <svg

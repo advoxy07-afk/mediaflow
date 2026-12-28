@@ -1,4 +1,6 @@
-import fs from "node:fs/promises";
+import fs from "node:fs";
+import fsp from "node:fs/promises";
+import { Readable } from "node:stream";
 import { NextRequest, NextResponse } from "next/server";
 import { sanitizeError, sanitizeFilename } from "@/lib/security";
 import { MediaflowError } from "@/lib/types";
@@ -27,14 +29,16 @@ export async function GET(
       );
     }
 
-    const buffer = await fs.readFile(fileInfo.filePath);
+    const stat = await fsp.stat(fileInfo.filePath);
     const safeName = sanitizeFilename(fileInfo.fileName);
+    const nodeStream = fs.createReadStream(fileInfo.filePath);
+    const webStream = Readable.toWeb(nodeStream) as ReadableStream<Uint8Array>;
 
-    return new NextResponse(new Uint8Array(buffer), {
+    return new NextResponse(webStream, {
       status: 200,
       headers: {
         "Content-Type": fileInfo.mimeType,
-        "Content-Length": String(buffer.byteLength),
+        "Content-Length": String(stat.size),
         "Content-Disposition": `attachment; filename="${safeName}"`,
         "X-Content-Type-Options": "nosniff",
         "Cache-Control": "private, no-store",

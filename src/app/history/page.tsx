@@ -88,7 +88,7 @@ export default function HistoryPage() {
             />
           </div>
           <div className="flex gap-1.5 rounded-[12px] border border-[var(--border)] bg-[var(--bg-secondary)] p-1">
-            {(["all", "youtube", "instagram"] as const).map((p) => (
+            {(["all", "youtube", "instagram", "direct"] as const).map((p) => (
               <button
                 key={p}
                 type="button"

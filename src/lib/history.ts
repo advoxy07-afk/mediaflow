@@ -20,7 +20,9 @@ export function loadHistory(): HistoryEntry[] {
         item !== null &&
         typeof item.id === "string" &&
         typeof item.title === "string" &&
-        (item.platform === "youtube" || item.platform === "instagram") &&
+        (item.platform === "youtube" ||
+          item.platform === "instagram" ||
+          item.platform === "direct") &&
         typeof item.sourceUrl === "string" &&
         typeof item.savedAt === "string"
     );

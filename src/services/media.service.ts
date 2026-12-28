@@ -7,6 +7,7 @@ import {
 } from "@/lib/types";
 import type { PlatformAdapter } from "./adapters/adapter.types";
 import { createProcessJob } from "./download.service";
+import { DirectMediaService } from "./direct.service";
 import { detectFfmpeg, detectYtdlp } from "./file.service";
 import { InstagramService } from "./instagram.service";
 import { retrieveMetadata } from "./metadata.service";
@@ -19,6 +20,7 @@ import { YouTubeService } from "./youtube.service";
 const PLATFORM_ADAPTERS: PlatformAdapter[] = [
   new YouTubeService(),
   new InstagramService(),
+  new DirectMediaService(),
 ];
 
 export class MediaService {

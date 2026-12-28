@@ -58,4 +58,13 @@ describe("validation.service", () => {
     assert.throws(() => validateAndParseMediaUrl("https://www.youtube.com/playlist?list=PL123"), /Playlist/i);
     assert.throws(() => validateAndParseMediaUrl("https://www.instagram.com/explore/"), /couldn't recognize/i);
   });
+
+  it("recognizes valid direct media file URLs while still rejecting internal hosts", () => {
+    const mp4 = validateAndParseMediaUrl("https://cdn.example.com/sample/video.mp4");
+    assert.equal(mp4.platform, "direct");
+    assert.equal(mp4.contentType, "video");
+    const mp3 = validateAndParseMediaUrl("https://cdn.example.com/audio/track.mp3");
+    assert.equal(mp3.platform, "direct");
+    assert.throws(() => validateAndParseMediaUrl("http://127.0.0.1/video.mp4"), /Private|Internal/i);
+  });
 });

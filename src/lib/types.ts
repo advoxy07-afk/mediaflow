@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const PlatformSchema = z.enum(["youtube", "instagram"]);
+export const PlatformSchema = z.enum(["youtube", "instagram", "direct"]);
 export type Platform = z.infer<typeof PlatformSchema>;
 
 export const ContentTypeSchema = z.enum([
