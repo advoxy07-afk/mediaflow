@@ -1,26 +1,162 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+:root,
+[data-theme="dark"] {
+  --bg: #090a0d;
+  --bg-secondary: #111318;
+  --surface: #171a21;
+  --surface-hover: #1e222b;
+  --surface-active: #232732;
+  --border: #262a34;
+  --border-strong: #363c4a;
+  --text-primary: #f5f6fa;
+  --text-secondary: #9298a5;
+  --text-muted: #676e7c;
+  --accent-blue: #6c9eff;
+  --accent-blue-soft: rgba(108, 158, 255, 0.14);
+  --accent-blue-hover: #83aeff;
+  --accent-violet: #9b8cff;
+  --accent-violet-soft: rgba(155, 140, 255, 0.14);
+  --success: #42c98a;
+  --success-soft: rgba(66, 201, 138, 0.14);
+  --warning: #eab354;
+  --warning-soft: rgba(234, 179, 84, 0.14);
+  --error: #ff6666;
+  --error-soft: rgba(255, 102, 102, 0.14);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.45);
+  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(255, 255, 255, 0.03);
+  --shadow-input: 0 20px 56px rgba(0, 0, 0, 0.52);
+  --nav-bg: rgba(9, 10, 13, 0.82);
+  color-scheme: dark;
+}
+
+[data-theme="light"] {
+  --bg: #f5f6f8;
+  --bg-secondary: #ffffff;
+  --surface: #ffffff;
+  --surface-hover: #f0f2f6;
+  --surface-active: #e8ebf1;
+  --border: #e1e4ec;
+  --border-strong: #c9cfdc;
+  --text-primary: #0f1218;
+  --text-secondary: #586071;
+  --text-muted: #848c9d;
+  --accent-blue: #2d6ae6;
+  --accent-blue-soft: rgba(45, 106, 230, 0.1);
+  --accent-blue-hover: #1f5ad4;
+  --accent-violet: #6855db;
+  --accent-violet-soft: rgba(104, 85, 219, 0.1);
+  --success: #16945b;
+  --success-soft: rgba(22, 148, 91, 0.1);
+  --warning: #b37812;
+  --warning-soft: rgba(179, 120, 18, 0.1);
+  --error: #d93838;
+  --error-soft: rgba(217, 56, 56, 0.1);
+  --shadow-sm: 0 1px 2px rgba(15, 18, 24, 0.05);
+  --shadow-md: 0 12px 32px rgba(15, 18, 24, 0.07), 0 0 0 1px rgba(15, 18, 24, 0.04);
+  --shadow-input: 0 18px 48px rgba(15, 18, 24, 0.08);
+  --nav-bg: rgba(245, 246, 248, 0.84);
+  color-scheme: light;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-bg: var(--bg);
+  --color-bg-secondary: var(--bg-secondary);
+  --color-surface: var(--surface);
+  --color-surface-hover: var(--surface-hover);
+  --color-surface-active: var(--surface-active);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-text-primary: var(--text-primary);
+  --color-text-secondary: var(--text-secondary);
+  --color-text-muted: var(--text-muted);
+  --color-accent-blue: var(--accent-blue);
+  --color-accent-blue-soft: var(--accent-blue-soft);
+  --color-accent-blue-hover: var(--accent-blue-hover);
+  --color-accent-violet: var(--accent-violet);
+  --color-accent-violet-soft: var(--accent-violet-soft);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-error: var(--error);
+  --color-error-soft: var(--error-soft);
+  --font-sans: var(--font-inter), -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", sans-serif;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  overflow-x: clip;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background-color: var(--bg);
+  color: var(--text-primary);
+  font-family: var(--font-inter), -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", sans-serif;
+  line-height: 1.55;
+  overflow-x: clip;
+  min-height: 100svh;
+  transition: background-color 220ms ease, color 220ms ease;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Crisp keyboard focus rings */
+:focus-visible {
+  outline: 2px solid var(--accent-blue);
+  outline-offset: 2px;
+}
+
+/* Safe area helpers for iOS Safari */
+.pb-safe {
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
+
+/* Subtle shimmer for genuine loading skeletons */
+@keyframes mf-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--surface) 25%,
+    var(--surface-hover) 50%,
+    var(--surface) 75%
+  );
+  background-size: 200% 100%;
+  animation: mf-shimmer 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .skeleton {
+    animation: none;
+  }
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
 }
